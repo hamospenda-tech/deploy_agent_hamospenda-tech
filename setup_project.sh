@@ -2,22 +2,18 @@
 
 # ============================================================
 #  setup_project.sh — Student Attendance Tracker Factory
-#  Automates workspace creation, config editing, and cleanup
+#  All source files are embedded inside this script.
 # ============================================================
 
-# ── 3. SIGNAL TRAP (Process Management) ─────────────────────
-# Must be declared early so it catches interrupts at any point
+# ── SIGNAL TRAP ─────────────────────────────────────────────
 cleanup_on_interrupt() {
     echo ""
     echo "[TRAP] SIGINT received! Cleaning up before exit..."
 
-    # Bundle whatever exists into a tar archive
     if [ -d "attendance_tracker_${INPUT}" ]; then
         tar -czf "attendance_tracker_${INPUT}_archive.tar.gz" \
             "attendance_tracker_${INPUT}" 2>/dev/null
         echo "[TRAP] Project bundled → attendance_tracker_${INPUT}_archive.tar.gz"
-
-        # Delete the incomplete directory
         rm -rf "attendance_tracker_${INPUT}"
         echo "[TRAP] Incomplete directory removed. Workspace is clean."
     fi
@@ -30,14 +26,12 @@ trap cleanup_on_interrupt SIGINT
 
 # ── 1. DIRECTORY ARCHITECTURE ───────────────────────────────
 
-# Prompt for the {input} suffix
 echo "========================================"
 echo "  Student Attendance Tracker — Setup"
 echo "========================================"
 echo ""
 read -p "Enter a project name (used as directory suffix): " INPUT
 
-# Validate: disallow empty input
 if [ -z "$INPUT" ]; then
     echo "ERROR: Project name cannot be empty. Exiting."
     exit 1
@@ -48,15 +42,84 @@ PROJECT_DIR="attendance_tracker_${INPUT}"
 echo ""
 echo "[1/4] Creating directory structure..."
 
-# Create parent and sub-directories
 mkdir -p "${PROJECT_DIR}/Helpers"
 mkdir -p "${PROJECT_DIR}/reports"
 
-# Copy source files into the correct locations
-cp attendance_checker.py "${PROJECT_DIR}/attendance_checker.py"
-cp assets.csv            "${PROJECT_DIR}/Helpers/assets.csv"
-cp config.json           "${PROJECT_DIR}/Helpers/config.json"
-cp reports.log           "${PROJECT_DIR}/reports/reports.log"
+# ── Generate attendance_checker.py ──────────────────────────
+cat > "${PROJECT_DIR}/attendance_checker.py" << 'EOF'
+import csv
+import json
+import os
+from datetime import datetime
+
+def run_attendance_check():
+    # 1. Load Config
+    with open('Helpers/config.json', 'r') as f:
+        config = json.load(f)
+    
+    # 2. Archive old reports.log if it exists
+    if os.path.exists('reports/reports.log'):
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        os.rename('reports/reports.log', f'reports/reports_{timestamp}.log.archive')
+
+    # 3. Process Data
+    with open('Helpers/assets.csv', mode='r') as f, open('reports/reports.log', 'w') as log:
+        reader = csv.DictReader(f)
+        total_sessions = config['total_sessions']
+        
+        log.write(f"--- Attendance Report Run: {datetime.now()} ---\n")
+        
+        for row in reader:
+            name = row['Names']
+            email = row['Email']
+            attended = int(row['Attendance Count'])
+            
+            attendance_pct = (attended / total_sessions) * 100
+            
+            message = ""
+            if attendance_pct < config['thresholds']['failure']:
+                message = f"URGENT: {name}, your attendance is {attendance_pct:.1f}%. You will fail this class."
+            elif attendance_pct < config['thresholds']['warning']:
+                message = f"WARNING: {name}, your attendance is {attendance_pct:.1f}%. Please be careful."
+            
+            if message:
+                if config['run_mode'] == "live":
+                    log.write(f"[{datetime.now()}] ALERT SENT TO {email}: {message}\n")
+                    print(f"Logged alert for {name}")
+                else:
+                    print(f"[DRY RUN] Email to {email}: {message}")
+
+if __name__ == "__main__":
+    run_attendance_check()
+EOF
+
+# ── Generate assets.csv ──────────────────────────────────────
+cat > "${PROJECT_DIR}/Helpers/assets.csv" << 'EOF'
+Email,Names,Attendance Count,Absence Count
+alice@example.com,Alice Johnson,14,1
+bob@example.com,Bob Smith,7,8
+charlie@example.com,Charlie Davis,4,11
+diana@example.com,Diana Prince,15,0
+EOF
+
+# ── Generate config.json ─────────────────────────────────────
+cat > "${PROJECT_DIR}/Helpers/config.json" << 'EOF'
+{
+    "thresholds": {
+        "warning": 75,
+        "failure": 50
+    },
+    "run_mode": "live",
+    "total_sessions": 15
+}
+EOF
+
+# ── Generate reports.log ─────────────────────────────────────
+cat > "${PROJECT_DIR}/reports/reports.log" << 'EOF'
+--- Attendance Report Run: 2026-02-06 18:10:01.468726 ---
+[2026-02-06 18:10:01.469363] ALERT SENT TO bob@example.com: URGENT: Bob Smith, your attendance is 46.7%. You will fail this class.
+[2026-02-06 18:10:01.469424] ALERT SENT TO charlie@example.com: URGENT: Charlie Davis, your attendance is 26.7%. You will fail this class.
+EOF
 
 echo "       ✔ Directory structure created:"
 echo "         ${PROJECT_DIR}/"
@@ -67,7 +130,7 @@ echo "         │   └── config.json"
 echo "         └── reports/"
 echo "             └── reports.log"
 
-# ── 2. DYNAMIC CONFIGURATION (Stream Editing) ───────────────
+# ── 2. DYNAMIC CONFIGURATION ────────────────────────────────
 
 echo ""
 echo "[2/4] Dynamic Configuration — Attendance Thresholds"
@@ -77,17 +140,14 @@ read -p "       Do you want to update the thresholds? (yes/no): " UPDATE_THRESH
 
 if [[ "$UPDATE_THRESH" == "yes" || "$UPDATE_THRESH" == "y" ]]; then
 
-    # Read new Warning threshold
     read -p "       Enter new WARNING threshold (default 75): " NEW_WARNING
-    NEW_WARNING=${NEW_WARNING:-75}   # fall back to 75 if blank
+    NEW_WARNING=${NEW_WARNING:-75}
 
-    # Read new Failure threshold
     read -p "       Enter new FAILURE threshold (default 50): " NEW_FAILURE
-    NEW_FAILURE=${NEW_FAILURE:-50}   # fall back to 50 if blank
+    NEW_FAILURE=${NEW_FAILURE:-50}
 
     CONFIG_PATH="${PROJECT_DIR}/Helpers/config.json"
 
-    # Use sed to perform in-place edits on config.json
     sed -i "s/\"warning\": [0-9]*/\"warning\": ${NEW_WARNING}/" "$CONFIG_PATH"
     sed -i "s/\"failure\": [0-9]*/\"failure\": ${NEW_FAILURE}/" "$CONFIG_PATH"
 
@@ -96,22 +156,21 @@ else
     echo "       ✔ Keeping default thresholds (Warning: 75%, Failure: 50%)."
 fi
 
-# ── 4. ENVIRONMENT VALIDATION (Health Check) ────────────────
+# ── 3. ENVIRONMENT VALIDATION ────────────────────────────────
 
 echo ""
 echo "[3/4] Environment Validation — Health Check..."
 
-# Check whether python3 is installed
 if command -v python3 &>/dev/null; then
     PY_VERSION=$(python3 --version 2>&1)
     echo "       ✔ python3 found: ${PY_VERSION}"
 else
     echo "       ⚠ WARNING: python3 is NOT installed on this system."
-    echo "         The attendance_checker.py script will not run without it."
     echo "         Install it with: sudo apt install python3"
 fi
 
-# Verify the directory structure is in place
+# ── 4. STRUCTURE VERIFICATION ────────────────────────────────
+
 echo ""
 echo "[4/4] Verifying application directory structure..."
 
@@ -130,8 +189,6 @@ do
     fi
 done
 
-# ── FINAL STATUS ─────────────────────────────────────────────
-
 echo ""
 echo "========================================"
 if $ALL_OK; then
@@ -144,4 +201,3 @@ else
     echo "  ⚠ Setup finished with WARNINGS — check missing files above."
 fi
 echo "========================================"
-
